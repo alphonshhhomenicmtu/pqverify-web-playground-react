@@ -3,8 +3,8 @@
 @layer base {
   :root {
     color-scheme: dark;
-    --font-sans: 'Plus Jakarta Sans', 'Avenir Next', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
-    --font-mono: 'JetBrains Mono', 'SFMono-Regular', 'Cascadia Code', 'Fira Code', ui-monospace, Menlo, Consolas, monospace;
+    --font-sans: 'Avenir Next', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: 'SFMono-Regular', 'Cascadia Code', 'Fira Code', ui-monospace, Menlo, Consolas, monospace;
   }
 
   html,

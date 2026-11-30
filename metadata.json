@@ -1,6 +1,6 @@
 {
-  "name": "pqverify Web Playground",
-  "description": "Browser-local FIPS 204 hybrid signature inspector, M' framing debugger, 79-vector explorer, and negative attack simulator for pqverify.",
+  "name": "pqverify playground",
+  "description": "Browser-only playground for pqverify-v1 hybrid signatures: M' framing inspector, the 79 published test vectors, and a negative attack simulator.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": []
 }

@@ -80,7 +80,17 @@ export function bigIntToBytes(n: bigint, len: number, littleEndian: boolean): Ui
  * Callers must validate suite, mode and context first; this function assumes valid input.
  */
 export function buildSignedMessage(suiteId: string, mode: Mode, context: Uint8Array, payload: Uint8Array): Uint8Array {
+  if (typeof suiteId !== 'string') throw new TypeError('suiteId must be a string');
   const suite = utf8Bytes(suiteId);
+  if (suite.length < 1 || suite.length > 255) throw new RangeError('suiteId UTF-8 length must be 1..255 bytes');
+  if (!Object.prototype.hasOwnProperty.call(MODE_BYTE, mode)) {
+    throw new TypeError(`unknown mode: ${String(mode)}`);
+  }
+  if (!(context instanceof Uint8Array)) throw new TypeError('context must be a Uint8Array');
+  if (context.length < CONTEXT_MIN || context.length > CONTEXT_MAX) {
+    throw new RangeError(`context length must be ${CONTEXT_MIN}..${CONTEXT_MAX} bytes`);
+  }
+  if (!(payload instanceof Uint8Array)) throw new TypeError('payload must be a Uint8Array');
   const body = mode === 'prehash' ? sha512(payload) : payload;
   return concatBytes(
     utf8Bytes(DOMAIN_TAG),

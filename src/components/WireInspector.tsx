@@ -18,6 +18,7 @@ const MLDSA_LAYOUT = {
 
 export function describeOffset(suite: Suite | null, buffer: Buffer, offset: number): { label: string; region: 'classical' | 'pq' | 'extra' } {
   if (!suite) return { label: 'unknown suite: no layout', region: 'extra' };
+  if (!Number.isInteger(offset) || offset < 0) return { label: 'invalid offset', region: 'extra' };
   const c = suite.classical;
   const l = MLDSA_LAYOUT[suite.pq.name];
   const isEd = c.name === 'ed25519';

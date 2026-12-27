@@ -47,9 +47,12 @@ function layout(parts: Array<Omit<Segment, 'offset'>>): Segment[] {
  * mode or context would be rejected, M' is never built and the matching code is returned.
  */
 export function explainFraming(suiteId: string, mode: string, context: Uint8Array, message: Uint8Array): Framing {
-  const suite = getSuite(suiteId);
-  if (!suite) return { ok: false, error: ERRORS.SUITE, reason: `"${suiteId}" is not a pqverify-v1 suite id, so M' is never built.` };
-  if (!MODES.includes(mode as Mode)) return { ok: false, error: ERRORS.MODE, reason: `Mode "${mode}" is neither "pure" nor "prehash".` };
+  const suite = typeof suiteId === 'string' ? getSuite(suiteId) : null;
+  if (!suite) return { ok: false, error: ERRORS.SUITE, reason: `"${String(suiteId)}" is not a pqverify-v1 suite id, so M' is never built.` };
+  if (typeof mode !== 'string' || !MODES.includes(mode as Mode)) return { ok: false, error: ERRORS.MODE, reason: `Mode "${String(mode)}" is neither "pure" nor "prehash".` };
+  if (!(context instanceof Uint8Array) || !(message instanceof Uint8Array)) {
+    return { ok: false, error: ERRORS.INPUT_TYPE, reason: 'Context and message must be Uint8Array byte buffers.' };
+  }
   if (context.length < CONTEXT_MIN || context.length > CONTEXT_MAX) {
     return { ok: false, error: ERRORS.CONTEXT, reason: `Context is ${context.length} bytes; it must be 1 to 255 bytes.` };
   }

@@ -48,7 +48,14 @@ export type StageStatus = 'pass' | 'fail' | 'not-reached';
 /** Reconstruct which stage passed, failed, or was never reached from a verifier result. */
 export function traceStages(error: ErrorCode | null): Record<StageId, StageStatus> {
   const out = {} as Record<StageId, StageStatus>;
-  const failedAt = error ? ERROR_INFO[error].stage : null;
+  let failedAt: StageId | null = null;
+  if (error !== null) {
+    if (!Object.prototype.hasOwnProperty.call(ERROR_INFO, error)) {
+      failedAt = 'inputs';
+    } else {
+      failedAt = ERROR_INFO[error].stage;
+    }
+  }
   let reached = true;
   for (const s of STAGES) {
     if (!reached) out[s.id] = 'not-reached';

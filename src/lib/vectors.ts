@@ -76,7 +76,20 @@ export function categorize(id: string): Category {
   return 'Length and shape';
 }
 
+const REQUIRED_VECTOR_KEYS = ['id', 'suite', 'mode', 'context_hex', 'message_hex', 'public_key_hex', 'signature_hex'] as const;
+
 export function decodeVector(v: VectorRecord): Bundle {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) {
+    throw new Error('vector entry must be an object');
+  }
+  for (const key of REQUIRED_VECTOR_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(v, key)) {
+      throw new Error(`vector ${(v as Partial<VectorRecord>).id ?? '?'}: missing field "${key}"`);
+    }
+  }
+  if (typeof v.id !== 'string' || typeof v.suite !== 'string' || typeof v.mode !== 'string') {
+    throw new Error('vector id, suite, and mode must be strings');
+  }
   return {
     label: v.id,
     source: 'vector',
@@ -112,8 +125,8 @@ export interface VectorSummary {
 }
 
 export function summarize(vectors: readonly VectorRecord[] = VECTORS): VectorSummary {
-  const bySuite: Record<string, number> = {};
-  const byError: Record<string, number> = {};
+  const bySuite: Record<string, number> = Object.create(null);
+  const byError: Record<string, number> = Object.create(null);
   const byCategory = Object.fromEntries(CATEGORIES.map((c) => [c, 0])) as Record<Category, number>;
   let valid = 0;
   for (const v of vectors) {

@@ -54,8 +54,11 @@ export function signPqRaw(keys: HybridKeys, mode: Mode, bytes: Uint8Array, conte
 
 /** Produce the two components of a hybrid signature. */
 export function signComponents(keys: HybridKeys, mode: Mode, context: Uint8Array, message: Uint8Array) {
-  if (!MODES.includes(mode)) throw new Error(`unknown mode: ${mode}`);
+  if (!keys || !keys.suite) throw new TypeError('keys must be a keygen() object');
+  if (typeof mode !== 'string' || !MODES.includes(mode)) throw new Error(`unknown mode: ${mode}`);
+  if (!(context instanceof Uint8Array)) throw new TypeError('context must be a Uint8Array');
   if (context.length < CONTEXT_MIN || context.length > CONTEXT_MAX) throw new Error('context must be 1..255 bytes');
+  if (!(message instanceof Uint8Array)) throw new TypeError('message must be a Uint8Array');
   const signed = buildSignedMessage(keys.suite.id, mode, context, message);
   return {
     classical: signClassicalRaw(keys, signed),

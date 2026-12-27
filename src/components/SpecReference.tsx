@@ -122,6 +122,7 @@ export function SpecReference() {
             <li>Signature R must be canonical, on the curve, and not of small order (stricter than RFC 8032, like libsodium).</li>
             <li>S must be fully reduced (S &lt; L). S + L is refused.</li>
             <li>R and S are checked before the equation, so a bad R is E_CLASSICAL_SIG_ENCODING, never E_CLASSICAL_INVALID.</li>
+            <li>Verification checks the strict cofactorless equation ([S]B == R + [k]A) with no ZIP-215 relaxations, rejecting torsion-perturbed R + T and A + T signatures.</li>
           </ul>
           <ul className="list-disc space-y-1 pl-5">
             <li className="list-none -ml-5 font-medium text-slate-200">secp256k1</li>

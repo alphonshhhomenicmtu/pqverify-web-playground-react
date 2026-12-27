@@ -85,6 +85,7 @@ export default function App() {
 
   const flipBit = (buffer: 'signature' | 'publicKey', offset: number) => {
     setBundle((prev) => {
+      if (!Number.isInteger(offset) || offset < 0 || offset >= prev[buffer].length) return prev;
       const bytes = Uint8Array.from(prev[buffer]);
       bytes[offset] ^= 0x01;
       return { ...prev, [buffer]: bytes };

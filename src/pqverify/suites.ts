@@ -7,7 +7,7 @@ import { ed25519 } from '@noble/curves/ed25519.js';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { sha256, sha512 } from '@noble/hashes/sha2.js';
 import { ml_dsa65, ml_dsa87 } from '@noble/post-quantum/ml-dsa.js';
-import { bytesToBigIntBE, bytesToBigIntLE, type Mode } from './encoding';
+import { bytesToBigIntBE, bytesToBigIntLE, concatBytes, type Mode } from './encoding';
 
 export interface ClassicalScheme {
   name: 'ed25519' | 'secp256k1';
@@ -37,7 +37,7 @@ export interface Suite {
   signatureLength: number;
 }
 
-// ---- Ed25519 (RFC 8032, pure mode, strict / non-ZIP-215 rules) ----
+// ---- Ed25519 (RFC 8032, pure mode, strict cofactorless / non-ZIP-215 rules) ----
 
 export const ED_P = 2n ** 255n - 19n;
 export const ED_L = 2n ** 252n + 27742317777372353535851937790883648493n;
@@ -47,6 +47,7 @@ const ed25519Scheme: ClassicalScheme = Object.freeze({
   publicKeyLength: 32,
   signatureLength: 64,
   checkPublicKey(pk: Uint8Array) {
+    if (!(pk instanceof Uint8Array) || pk.length !== 32) return false;
     // Reject non-canonical y (y >= p). Bit 255 is the sign of x and is not part of y.
     const y = bytesToBigIntLE(pk) & (2n ** 255n - 1n);
     if (y >= ED_P) return false;
@@ -60,6 +61,7 @@ const ed25519Scheme: ClassicalScheme = Object.freeze({
     return true;
   },
   checkSignature(sig: Uint8Array) {
+    if (!(sig instanceof Uint8Array) || sig.length !== 64) return false;
     // R must be a canonical encoding (y < p) of a point on the curve, and that
     // point must not have small order. S must be fully reduced (S < L).
     const rBytes = sig.subarray(0, 32);
@@ -75,7 +77,29 @@ const ed25519Scheme: ClassicalScheme = Object.freeze({
     return s < ED_L;
   },
   verify(sig: Uint8Array, msg: Uint8Array, pk: Uint8Array) {
-    return ed25519.verify(sig, msg, pk, { zip215: false });
+    if (!(sig instanceof Uint8Array) || sig.length !== 64) return false;
+    if (!(msg instanceof Uint8Array)) return false;
+    if (!(pk instanceof Uint8Array) || pk.length !== 32) return false;
+    const rBytes = sig.subarray(0, 32);
+    const s = bytesToBigIntLE(sig.subarray(32, 64));
+    if (s >= ED_L) return false;
+    const yA = bytesToBigIntLE(pk) & (2n ** 255n - 1n);
+    const yR = bytesToBigIntLE(rBytes) & (2n ** 255n - 1n);
+    if (yA >= ED_P || yR >= ED_P) return false;
+    try {
+      const A = ed25519.Point.fromBytes(pk, false);
+      const R = ed25519.Point.fromBytes(rBytes, false);
+      if (A.isSmallOrder() || R.isSmallOrder()) return false;
+      // Strict cofactorless RFC 8032 §5.1.7 verification: [S]B == R + [k]A (no clearCofactor()).
+      // Rejects torsion-perturbed R + T and A + T signatures that cofactored verify() accepts,
+      // matching Go crypto/ed25519 and Rust ed25519-dalek::verify_strict.
+      const k = bytesToBigIntLE(sha512(concatBytes(rBytes, pk, msg))) % ED_L;
+      const SB = ed25519.Point.BASE.multiplyUnsafe(s);
+      const RkA = R.add(A.multiplyUnsafe(k));
+      return RkA.equals(SB);
+    } catch {
+      return false;
+    }
   },
   derivePublicKey(sk: Uint8Array) {
     return ed25519.getPublicKey(sk);
@@ -95,6 +119,7 @@ const secp256k1Scheme: ClassicalScheme = Object.freeze({
   publicKeyLength: 33,
   signatureLength: 64,
   checkPublicKey(pk: Uint8Array) {
+    if (!(pk instanceof Uint8Array) || pk.length !== 33) return false;
     // Compressed SEC1 only. Uncompressed and hybrid (0x06/0x07) encodings are refused.
     if (pk[0] !== 0x02 && pk[0] !== 0x03) return false;
     try {
@@ -105,6 +130,7 @@ const secp256k1Scheme: ClassicalScheme = Object.freeze({
     return true;
   },
   checkSignature(sig: Uint8Array) {
+    if (!(sig instanceof Uint8Array) || sig.length !== 64) return false;
     const r = bytesToBigIntBE(sig.subarray(0, 32));
     const s = bytesToBigIntBE(sig.subarray(32, 64));
     if (r < 1n || r >= K1_N) return false;
@@ -127,7 +153,11 @@ const secp256k1Scheme: ClassicalScheme = Object.freeze({
 
 function pqScheme(name: PqScheme['name'], impl: typeof ml_dsa65): PqScheme {
   const hashed = impl.prehash(sha512);
-  const pick = (mode: Mode) => (mode === 'prehash' ? hashed : impl);
+  const pick = (mode: Mode) => {
+    if (mode === 'pure') return impl;
+    if (mode === 'prehash') return hashed;
+    throw new TypeError(`unknown mode: ${String(mode)}`);
+  };
   return Object.freeze({
     name,
     publicKeyLength: impl.lengths.publicKey as number,

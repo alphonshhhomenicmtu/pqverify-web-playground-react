@@ -45,8 +45,59 @@ function reject(error: ErrorCode, classical = false, pq = false): VerifyResult {
   return Object.freeze({ valid: false, error, classical, pq });
 }
 
-function isBytes(x: unknown): x is Uint8Array {
-  return x instanceof Uint8Array;
+const TypedArrayProto = Object.getPrototypeOf(Uint8Array.prototype) as Uint8Array;
+const getByteLength = Object.getOwnPropertyDescriptor(TypedArrayProto, 'byteLength')!.get as (this: Uint8Array) => number;
+const getByteOffset = Object.getOwnPropertyDescriptor(TypedArrayProto, 'byteOffset')!.get as (this: Uint8Array) => number;
+const getBuffer = Object.getOwnPropertyDescriptor(TypedArrayProto, 'buffer')!.get as (this: Uint8Array) => ArrayBufferLike;
+const getDetached = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'detached')?.get as
+  | ((this: ArrayBuffer) => boolean)
+  | undefined;
+const hasSharedArrayBuffer = typeof SharedArrayBuffer === 'function';
+
+interface BytesMeta {
+  buffer: ArrayBufferLike;
+  byteOffset: number;
+  byteLength: number;
+  isShared: boolean;
+}
+
+function readField(obj: object, key: string): unknown {
+  const value = (obj as Record<string, unknown>)[key];
+  if (!Object.prototype.hasOwnProperty.call(obj, key) && Object.prototype.hasOwnProperty.call(Object.prototype, key)) {
+    return undefined;
+  }
+  return value;
+}
+
+function inspectBytes(x: unknown): BytesMeta | null {
+  if (!(x instanceof Uint8Array)) return null;
+  let buffer: ArrayBufferLike;
+  let byteOffset: number;
+  let byteLength: number;
+  try {
+    buffer = getBuffer.call(x);
+    byteOffset = getByteOffset.call(x);
+    byteLength = getByteLength.call(x);
+  } catch {
+    return null;
+  }
+  if (getDetached && buffer instanceof ArrayBuffer && getDetached.call(buffer)) return null;
+  return {
+    buffer,
+    byteOffset,
+    byteLength,
+    isShared: hasSharedArrayBuffer && buffer instanceof SharedArrayBuffer,
+  };
+}
+
+function materializeBytes(meta: BytesMeta, forceCopy: boolean): Uint8Array {
+  const plainView = new Uint8Array(meta.buffer, meta.byteOffset, meta.byteLength);
+  if (forceCopy || meta.isShared) {
+    const copy = new Uint8Array(meta.byteLength);
+    copy.set(plainView);
+    return copy;
+  }
+  return plainView;
 }
 
 // Returns true or false for a normal result, and null if the check threw.
@@ -68,33 +119,55 @@ export function verifyHybrid(input: VerifyInput | null | undefined): VerifyResul
 }
 
 function verifyUnguarded(input: VerifyInput | null | undefined): VerifyResult {
-  const { suite: suiteId, mode, context, message, publicKey, signature } = input ?? ({} as Partial<VerifyInput>);
+  if (input === null || input === undefined || typeof input !== 'object') return reject(ERRORS.SUITE);
+
+  const suiteId = readField(input, 'suite');
+  const mode = readField(input, 'mode');
+  const context = readField(input, 'context');
+  const message = readField(input, 'message');
+  const publicKey = readField(input, 'publicKey');
+  const signature = readField(input, 'signature');
 
   const suite = typeof suiteId === 'string' ? getSuite(suiteId) : null;
   if (!suite) return reject(ERRORS.SUITE);
-  if (!MODES.includes(mode as Mode)) return reject(ERRORS.MODE);
+  if (typeof mode !== 'string' || !MODES.includes(mode as Mode)) return reject(ERRORS.MODE);
   if (context === undefined || context === null) return reject(ERRORS.CONTEXT);
-  if (!isBytes(context)) return reject(ERRORS.INPUT_TYPE);
-  if (context.length < CONTEXT_MIN || context.length > CONTEXT_MAX) return reject(ERRORS.CONTEXT);
-  if (!isBytes(message) || !isBytes(publicKey) || !isBytes(signature)) return reject(ERRORS.INPUT_TYPE);
-  if (publicKey.length !== suite.publicKeyLength) return reject(ERRORS.PUBKEY_LENGTH);
-  if (signature.length !== suite.signatureLength) return reject(ERRORS.SIG_LENGTH);
+  const ctxMeta = inspectBytes(context);
+  if (!ctxMeta) return reject(ERRORS.INPUT_TYPE);
+  if (ctxMeta.byteLength < CONTEXT_MIN || ctxMeta.byteLength > CONTEXT_MAX) return reject(ERRORS.CONTEXT);
+
+  const msgMeta = inspectBytes(message);
+  const pkMeta = inspectBytes(publicKey);
+  const sigMeta = inspectBytes(signature);
+  if (!msgMeta || !pkMeta || !sigMeta) return reject(ERRORS.INPUT_TYPE);
+  if (pkMeta.byteLength !== suite.publicKeyLength) return reject(ERRORS.PUBKEY_LENGTH);
+  if (sigMeta.byteLength !== suite.signatureLength) return reject(ERRORS.SIG_LENGTH);
+
+  const ctxBytes = materializeBytes(ctxMeta, true);
+  const msgBytes = materializeBytes(msgMeta, false);
+  const pkBytes = materializeBytes(pkMeta, true);
+  const sigBytes = materializeBytes(sigMeta, true);
 
   const { classical, pq } = suite;
-  const cPk = publicKey.subarray(0, classical.publicKeyLength);
-  const qPk = publicKey.subarray(classical.publicKeyLength);
-  const cSig = signature.subarray(0, classical.signatureLength);
-  const qSig = signature.subarray(classical.signatureLength);
+  const cPk = pkBytes.subarray(0, classical.publicKeyLength);
+  const qPk = pkBytes.subarray(classical.publicKeyLength);
+  const cSig = sigBytes.subarray(0, classical.signatureLength);
+  const qSig = sigBytes.subarray(classical.signatureLength);
 
-  if (safely(() => classical.checkPublicKey(cPk)) !== true) return reject(ERRORS.CLASSICAL_PUBKEY);
-  if (safely(() => classical.checkSignature(cSig)) !== true) return reject(ERRORS.CLASSICAL_SIG_ENCODING);
+  const pkOk = safely(() => classical.checkPublicKey(cPk));
+  if (pkOk === null) return reject(ERRORS.INTERNAL);
+  if (!pkOk) return reject(ERRORS.CLASSICAL_PUBKEY);
+
+  const sigOk = safely(() => classical.checkSignature(cSig));
+  if (sigOk === null) return reject(ERRORS.INTERNAL);
+  if (!sigOk) return reject(ERRORS.CLASSICAL_SIG_ENCODING);
 
   const m = mode as Mode;
-  const signed = buildSignedMessage(suite.id, m, context, message);
+  const signed = buildSignedMessage(suite.id, m, ctxBytes, msgBytes);
 
   // Both components are always evaluated; neither result short-circuits the other.
   const cOk = safely(() => classical.verify(cSig, signed, cPk));
-  const qOk = safely(() => pq.verify(m, qSig, signed, qPk, context));
+  const qOk = safely(() => pq.verify(m, qSig, signed, qPk, ctxBytes));
 
   if (cOk === null || qOk === null) return reject(ERRORS.INTERNAL, cOk === true, qOk === true);
   if (cOk && qOk) return Object.freeze({ valid: true, error: null, classical: true, pq: true });
